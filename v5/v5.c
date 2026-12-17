@@ -12,7 +12,7 @@
 int g_last_job_id = 0, g_completed_jobs = 0, g_job_count = 0;
 double g_total_revenue = 0.0;
 
-// parallel arrays
+// parallel arrays: index i describes the same job in every array
 int g_job_ids[MAX_JOBS];
 char g_customer_names[MAX_JOBS][NAME_LENGTH + 1];
 int g_pages[MAX_JOBS];

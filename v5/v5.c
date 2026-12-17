@@ -8,11 +8,11 @@
 #define NAME_LENGTH 32
 #define DATA_FILE "print_jobs.txt"
 
-/* global variables */
+// global variables
 int g_last_job_id = 0, g_completed_jobs = 0, g_job_count = 0;
 double g_total_revenue = 0.0;
 
-/* parallel arrays: index i describes the same job in every array */
+// parallel arrays: index i describes the same job in every array
 int g_job_ids[MAX_JOBS];
 char g_customer_names[MAX_JOBS][NAME_LENGTH + 1];
 int g_pages[MAX_JOBS];
@@ -20,7 +20,7 @@ int g_copies[MAX_JOBS];
 int g_is_duplex[MAX_JOBS];
 int g_is_urgent[MAX_JOBS];
 
-/* prototypes */
+// prototypes
 void show_banner(void);
 void show_menu(void);
 int validate_range(int min, int max);
@@ -94,7 +94,7 @@ int main(void) {
     } while (choice != 0);
 
     save_to_file();
-    printf("\n  Data saved to %s. Goodbye.\n", DATA_FILE);
+    printf("\n  Data saved to %s.\n", DATA_FILE);
     return 0;
 }
 
@@ -170,86 +170,350 @@ void display_job_token(int job_id, const char name[], int pages, int copies,
     printf("+================================================+\n");
 }
 
-/* ---------- Member 1: queue engine, lookup and persistence ---------- */
-
 void find_job_by_id(int job_id, int *position, int *found) {
-    /* TODO: Set *position to the index of job_id and *found to 1 or 0. */
+    int i;
+
+    *position = -1;
+    *found = 0;
+    for (i = 0; i < g_job_count; i++) {
+        if (g_job_ids[i] == job_id) {
+            *position = i;
+            *found = 1;
+            return;
+        }
+    }
 }
 
 int insert_job(int job_id, const char name[], int pages, int copies,
                int is_duplex, int is_urgent) {
-    /* TODO: Insert the job in queue order, shifting every array; return its index, or -1 when full. */
-    return -1;
+    int position = g_job_count, i;
+
+    if (g_job_count >= MAX_JOBS)
+        return -1;
+
+    if (is_urgent) {
+        position = 0;
+        while (position < g_job_count && g_is_urgent[position])
+            position++;
+    }
+
+    for (i = g_job_count; i > position; i--) {
+        g_job_ids[i] = g_job_ids[i - 1];
+        strcpy(g_customer_names[i], g_customer_names[i - 1]);
+        g_pages[i] = g_pages[i - 1];
+        g_copies[i] = g_copies[i - 1];
+        g_is_duplex[i] = g_is_duplex[i - 1];
+        g_is_urgent[i] = g_is_urgent[i - 1];
+    }
+
+    g_job_ids[position] = job_id;
+    strcpy(g_customer_names[position], name);
+    g_pages[position] = pages;
+    g_copies[position] = copies;
+    g_is_duplex[position] = is_duplex;
+    g_is_urgent[position] = is_urgent;
+    g_job_count++;
+
+    return position;
 }
 
 void remove_job_at(int position) {
-    /* TODO: Shift every array left over the given index and decrease g_job_count. */
+    int i;
+
+    for (i = position; i < g_job_count - 1; i++) {
+        g_job_ids[i] = g_job_ids[i + 1];
+        strcpy(g_customer_names[i], g_customer_names[i + 1]);
+        g_pages[i] = g_pages[i + 1];
+        g_copies[i] = g_copies[i + 1];
+        g_is_duplex[i] = g_is_duplex[i + 1];
+        g_is_urgent[i] = g_is_urgent[i + 1];
+    }
+    g_job_count--;
 }
 
 void process_next_job(void) {
-    /* TODO: Complete the job at index 0, add its cost to g_total_revenue, and remove it. */
+    int pages_per_copy, total_pages;
+    double cost;
+
+    if (g_job_count == 0) {
+        printf("\n  The queue is empty.\n");
+        return;
+    }
+
+    pages_per_copy = get_pages_per_copy(g_pages[0], g_is_duplex[0]);
+    total_pages = get_total_pages(pages_per_copy, g_copies[0]);
+    cost = get_estimated_cost(total_pages);
+
+    g_total_revenue += cost;
+    g_completed_jobs++;
+    printf("\n  Completed job %d (%s, %s). BDT %.2f collected.\n",
+           g_job_ids[0], g_customer_names[0],
+           g_is_urgent[0] ? "urgent" : "regular", cost);
+    remove_job_at(0);
 }
 
 void search_job_by_id(void) {
-    /* TODO: Ask for an ID, locate it with find_job_by_id, and display the job. */
+    int job_id, position, found;
+
+    if (g_last_job_id == 0) {
+        printf("\n  No job has been accepted yet.\n");
+        return;
+    }
+
+    printf("\n  Enter job ID >> ");
+    job_id = validate_range(1, g_last_job_id);
+    find_job_by_id(job_id, &position, &found);
+
+    if (!found) {
+        printf("\n  Job %d is not in the queue.\n", job_id);
+        return;
+    }
+
+    printf("\n");
+    display_table_header();
+    display_job_row(position);
 }
 
 void delete_print_job(void) {
-    /* TODO: Ask for an ID, locate it, and remove it from the queue. */
+    int job_id, position, found;
+
+    if (g_job_count == 0) {
+        printf("\n  The queue is empty.\n");
+        return;
+    }
+
+    printf("\n  Enter job ID to delete >> ");
+    job_id = validate_range(1, g_last_job_id);
+    find_job_by_id(job_id, &position, &found);
+
+    if (!found) {
+        printf("\n  Job %d is not in the queue.\n", job_id);
+        return;
+    }
+
+    remove_job_at(position);
+    printf("\n  Job %d has been deleted.\n", job_id);
 }
 
 void save_to_file(void) {
-    /* TODO: Write the counters and every waiting job to DATA_FILE. */
+    FILE *file = fopen(DATA_FILE, "w");
+    int i;
+
+    if (file == NULL) {
+        printf("\n  The data file could not be opened for writing.\n");
+        return;
+    }
+
+    fprintf(file, "%d %d %.2f\n", g_last_job_id, g_completed_jobs,
+            g_total_revenue);
+    for (i = 0; i < g_job_count; i++) {
+        fprintf(file, "%d %s %d %d %d %d\n", g_job_ids[i],
+                g_customer_names[i], g_pages[i], g_copies[i], g_is_duplex[i],
+                g_is_urgent[i]);
+    }
+    fclose(file);
 }
 
 void load_from_file(void) {
-    /* TODO: Read DATA_FILE if it exists; otherwise start with an empty queue. */
+    FILE *file = fopen(DATA_FILE, "r");
+
+    g_job_count = 0;
+    if (file == NULL)
+        return;
+
+    if (fscanf(file, "%d%d%lf", &g_last_job_id, &g_completed_jobs,
+               &g_total_revenue) == 3) {
+        while (g_job_count < MAX_JOBS &&
+               fscanf(file, "%d%32s%d%d%d%d", &g_job_ids[g_job_count],
+                      g_customer_names[g_job_count], &g_pages[g_job_count],
+                      &g_copies[g_job_count], &g_is_duplex[g_job_count],
+                      &g_is_urgent[g_job_count]) == 6)
+            g_job_count++;
+    }
+    fclose(file);
 }
 
-/* ---------- Member 2: job entry and modification ---------- */
-
 void read_customer_name(char name[]) {
-    /* TODO: Read one word of at most NAME_LENGTH characters into name. */
+    printf("  Enter customer name (one word, at most %d characters) >> ",
+           NAME_LENGTH);
+    scanf("%32s", name);
 }
 
 void read_job_details(int *pages, int *copies, int *is_duplex, int *is_urgent) {
-    /* TODO: Read and validate pages, copies, print mode and priority through the pointers. */
+    printf("  Enter number of pages >> ");
+    *pages = validate_range(1, MAX_PAGES);
+    printf("  Enter number of copies >> ");
+    *copies = validate_range(1, MAX_COPIES);
+    printf("  Print mode (1 - Duplex, 0 - Simplex) >> ");
+    *is_duplex = validate_range(0, 1);
+    printf("  Urgent? (1 - Yes, 0 - No) >> ");
+    *is_urgent = validate_range(0, 1);
 }
 
 void accept_print_job(void) {
-    /* TODO: Read a job, insert it into the queue, and display its token. */
+    char name[NAME_LENGTH + 1];
+    int pages, copies, is_duplex, is_urgent;
+    int position, pages_per_copy, total_pages;
+    double estimated_cost;
+
+    if (g_job_count >= MAX_JOBS) {
+        printf("\n  The queue is full. No further jobs can be accepted.\n");
+        return;
+    }
+
+    printf("\n+================================================+\n");
+    printf("\tNew Print Job Entry\n");
+    printf("+================================================+\n");
+
+    read_customer_name(name);
+    read_job_details(&pages, &copies, &is_duplex, &is_urgent);
+
+    g_last_job_id++;
+    position = insert_job(g_last_job_id, name, pages, copies, is_duplex,
+                          is_urgent);
+
+    pages_per_copy = get_pages_per_copy(pages, is_duplex);
+    total_pages = get_total_pages(pages_per_copy, copies);
+    estimated_cost = get_estimated_cost(total_pages);
+
+    display_job_token(g_last_job_id, name, pages, copies, is_duplex, is_urgent,
+                      pages_per_copy, total_pages, estimated_cost,
+                      position + 1);
 }
 
 void update_print_job(void) {
-    /* TODO: Ask for an ID, read new details, and keep the queue order correct. */
+    char name[NAME_LENGTH + 1];
+    int job_id, position, found;
+    int pages, copies, is_duplex, is_urgent;
+
+    if (g_job_count == 0) {
+        printf("\n  The queue is empty.\n");
+        return;
+    }
+
+    printf("\n  Enter job ID to update >> ");
+    job_id = validate_range(1, g_last_job_id);
+    find_job_by_id(job_id, &position, &found);
+
+    if (!found) {
+        printf("\n  Job %d is not in the queue.\n", job_id);
+        return;
+    }
+
+    read_job_details(&pages, &copies, &is_duplex, &is_urgent);
+
+    if (is_urgent == g_is_urgent[position]) {
+        g_pages[position] = pages;
+        g_copies[position] = copies;
+        g_is_duplex[position] = is_duplex;
+    } else {
+        strcpy(name, g_customer_names[position]);
+        remove_job_at(position);
+        insert_job(job_id, name, pages, copies, is_duplex, is_urgent);
+    }
+
+    printf("\n  Job %d has been updated.\n", job_id);
 }
 
-/* ---------- Member 3: display, search and reporting ---------- */
-
 void display_table_header(void) {
-    /* TODO: Print the column headings of the queue table. */
+    printf("  %-5s%-6s%-17s%7s%8s %-9s%-10s%10s\n", "Pos", "ID", "Customer",
+           "Pages", "Copies", "Mode", "Priority", "Cost");
+    printf("  ------------------------------------------------------------------------\n");
 }
 
 void display_job_row(int index) {
-    /* TODO: Print one table row for the job at the given index. */
+    int pages_per_copy = get_pages_per_copy(g_pages[index], g_is_duplex[index]);
+    int total_pages = get_total_pages(pages_per_copy, g_copies[index]);
+
+    printf("  %-5d%-6d%-17s%7d%8d %-9s%-10s%10.2f\n", index + 1,
+           g_job_ids[index], g_customer_names[index], g_pages[index],
+           g_copies[index], g_is_duplex[index] ? "Duplex" : "Simplex",
+           g_is_urgent[index] ? "Urgent" : "Regular",
+           get_estimated_cost(total_pages));
 }
 
 void display_queue(void) {
-    /* TODO: Print the whole queue as a table, or a message when it is empty. */
+    int i;
+
+    if (g_job_count == 0) {
+        printf("\n  The queue is empty.\n");
+        return;
+    }
+
+    printf("\n");
+    display_table_header();
+    for (i = 0; i < g_job_count; i++)
+        display_job_row(i);
+    printf("\n  Jobs waiting: %d\n", g_job_count);
 }
 
 void search_by_customer(void) {
-    /* TODO: Read a name fragment and display every job whose name contains it. */
+    char fragment[NAME_LENGTH + 1];
+    int i, matches = 0;
+
+    printf("\n  Enter the customer name >> ");
+    scanf("%32s", fragment);
+
+    for (i = 0; i < g_job_count; i++) {
+        if (strstr(g_customer_names[i], fragment) != NULL) {
+            if (matches == 0) {
+                printf("\n");
+                display_table_header();
+            }
+            display_job_row(i);
+            matches++;
+        }
+    }
+
+    if (matches == 0)
+        printf("\n  No waiting job matches \"%s\".\n", fragment);
+    else
+        printf("\n  Matching jobs: %d\n", matches);
 }
 
 void count_waiting_jobs(int *urgent, int *regular) {
-    /* TODO: Store the number of waiting urgent and regular jobs through the pointers. */
+    int i;
+
+    *urgent = 0;
+    *regular = 0;
+    for (i = 0; i < g_job_count; i++) {
+        if (g_is_urgent[i])
+            (*urgent)++;
+        else
+            (*regular)++;
+    }
 }
 
 void count_jobs_by_mode(int table[2][2]) {
-    /* TODO: Fill table[mode][priority] with the number of waiting jobs. */
+    int row, column, i;
+
+    for (row = 0; row < 2; row++)
+        for (column = 0; column < 2; column++)
+            table[row][column] = 0;
+
+    for (i = 0; i < g_job_count; i++)
+        table[g_is_duplex[i]][g_is_urgent[i]]++;
 }
 
 void display_report(void) {
-    /* TODO: Print the daily report, including the two-dimensional count table. */
+    int urgent_waiting, regular_waiting;
+    int table[2][2];
+
+    count_waiting_jobs(&urgent_waiting, &regular_waiting);
+    count_jobs_by_mode(table);
+
+    printf("\n+================================================+\n");
+    printf("\tDaily Report\n");
+    printf("+================================================+\n");
+    printf("  Jobs accepted\t\t: %d\n", g_last_job_id);
+    printf("  Jobs completed\t: %d\n", g_completed_jobs);
+    printf("  Total revenue\t\t: BDT %.2f\n", g_total_revenue);
+    printf("  Urgent waiting\t: %d\n", urgent_waiting);
+    printf("  Regular waiting\t: %d\n", regular_waiting);
+    printf("+------------------------------------------------+\n");
+    printf("  Waiting jobs by print mode and priority\n\n");
+    printf("  %-12s%10s%10s\n", "", "Regular", "Urgent");
+    printf("  %-12s%10d%10d\n", "Simplex", table[0][0], table[0][1]);
+    printf("  %-12s%10d%10d\n", "Duplex", table[1][0], table[1][1]);
+    printf("+================================================+\n");
 }
